@@ -1,0 +1,265 @@
+<!doctype html><html lang="en-IN"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1"><title>RoArm Studio: plan and learn robot arm movements</title>
+<meta name="description" content="Practise moving a RoArm-M2 robot arm in your browser. Add 3D waypoints, preview the path, and learn X, Y and Z. No installation needed.">
+<meta name="claude:search" content="A practice simulator for a small desktop robot arm with three tabs. Plan movements by tapping 3D waypoints, learn X, Y and Z with sliders, and read a step-by-step guide.">
+<style>
+*{box-sizing:border-box}body{font-family:system-ui,sans-serif;margin:0;background:#fff;color:#111}
+main{display:flex;flex-wrap:wrap;gap:12px;padding:12px}
+#left{flex:2 1 440px;min-width:300px}#right{flex:1 1 300px;min-width:280px}
+canvas{width:100%;height:62vh;min-height:360px;border:1px solid #bbb;border-radius:8px;background:#fafafa;touch-action:none;cursor:crosshair}
+button,select,input{font:inherit;padding:9px 11px;border:1px solid #999;border-radius:8px;background:#f1f1f1;color:#111}
+button{cursor:pointer}button.on{background:#1565c0;color:#fff}
+#stop{background:#c62828;color:#fff;font-weight:bold;width:100%;padding:14px}
+#send{background:#2e7d32;color:#fff;font-weight:bold;width:100%;padding:14px}
+#msg{padding:10px;border-radius:8px;background:#eef3fb;margin:8px 0}#msg.bad{background:#fdecea;color:#8a1c13}
+.row{display:flex;gap:6px;flex-wrap:wrap;align-items:center;margin:6px 0}
+table{width:100%;border-collapse:collapse}td{border-bottom:1px solid #ddd;padding:3px}
+td input[type=number]{width:4.6em;padding:4px}td button{padding:3px 7px}tr.sel{background:#fff3c4}tr.bad{background:#fdecea}
+h3{margin:10px 0 4px;font-size:1rem}
+</style></head><body>
+<style>
+header{display:flex;flex-wrap:wrap;gap:8px;align-items:center;padding:12px 12px 0}
+header h1{font-size:1.15rem;margin:0 auto 0 0}
+.tag{background:#fff3c4;border-radius:99px;padding:4px 10px;font-size:.85rem}
+.page{max-width:880px;margin:auto;padding:12px}
+.cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(230px,1fr));gap:10px}
+.card{border:1px solid #ddd;border-radius:10px;padding:12px}.card h3{margin-top:0}
+.page canvas{height:300px;min-height:0;cursor:default}
+.page ol li,.page ul li{margin:6px 0;line-height:1.45}
+</style>
+<header><h1>RoArm Studio</h1><span class="tag">Practice mode: on-screen arm only</span>
+<nav><button data-tab="about">About</button> <button data-tab="planner">Plan</button> <button data-tab="learn">Learn</button> <button data-tab="guide">Guide</button></nav></header>
+<section id="tab-about" class="page" hidden>
+ <h2>Plan a robot arm's movements in your browser</h2>
+ <p>RoArm Studio is a practice space for the Waveshare RoArm-M2, a small desktop robot arm. You tap points in 3D, and an on-screen arm follows them. You need no coding, installation or robot.</p>
+ <div class="cards">
+  <div class="card"><h3>Plan</h3>Add waypoints or pick a square, circle, zigzag or wave. Preview the path, choose the points to run, and copy or load them as a CSV file.</div>
+  <div class="card"><h3>Learn</h3>Move X, Y and Z sliders and see the arm from the side and from above. Pick up four key words and try three challenges.</div>
+  <div class="card"><h3>Guide</h3>Follow the steps for your first movement, stay safe and fix common problems.</div>
+ </div>
+ <p><button data-go="planner">Start planning</button> <button data-go="learn">I am new, teach me first</button></p>
+ <p><small>This website cannot control a real robot. Made by Udaya Rakshith, Founder, PAIR Labs. Arm geometry is based on <a href="https://github.com/waveshareteam/roarm_m2">Waveshare's RoArm-M2 firmware</a>. Licence: <a href="LICENSE">AGPL-3.0</a>.</small></p>
+</section>
+<section id="tab-planner">
+<main>
+<div id="left">
+ <div class="row">
+  <button data-view="3d" class="on">3D</button><button data-view="top">Top</button><button data-view="side">Side</button>
+  <span>Height of new points</span><input id="h" type="range" min="0" max="400" step="5" value="150" style="padding:0"><b id="hv">150 mm</b>
+ </div>
+ <canvas id="c"></canvas>
+ <div class="row"><small>Tap to add a point. Drag a point to move it. Drag empty space to turn the view. Green area = where you can place points at this height. Orange = arm.</small></div>
+</div>
+<div id="right">
+ <button id="stop">STOP</button>
+ 
+ <div id="msg">1. Add points &nbsp; 2. Preview &nbsp; 3. Send</div>
+ <h3>Ready-made moves</h3>
+ <div class="row"><button data-shape="square">Square</button><button data-shape="circle">Circle</button><button data-shape="zigzag">Zigzag</button><button data-shape="wave">Wave up-down</button></div>
+ <h3>Your points (tick the ones to send)</h3>
+ <div style="max-height:34vh;overflow:auto"><table id="list"></table></div>
+ <div class="row"><button id="all">Tick all / none</button><button id="undo">Undo</button><button id="clear">Clear</button></div>
+ <div class="row">Speed <select id="speed"><option value="30">Slow</option><option value="60" selected>Normal</option><option value="100">Fast</option></select>
+  <label><input type="checkbox" id="loop"> Return to first point</label></div>
+ <div class="row"><button id="preview">Preview on screen</button></div>
+ <button id="send">RUN TICKED POINTS</button>
+ <h3>Simulated arm</h3>
+ <div class="row"><button id="here">Add arm position</button><button id="home">Home</button><button id="open">Open grip</button><button id="close">Close grip</button></div>
+ <textarea id="csv" rows="4" style="width:100%" hidden></textarea>
+ <div class="row"><button id="save">Copy points</button><button id="load">Load file</button><input type="file" id="file" accept=".csv" hidden></div>
+</div>
+</main>
+</section>
+<section id="tab-learn" class="page" hidden>
+ <h2>1. Move the sliders, watch the arm</h2>
+ <p>The robot finds any spot using three numbers, measured in millimetres from its shoulder.</p>
+ <div class="row"><b>X</b> forward <input type="range" id="lx" min="0" max="450" value="300"><output id="ox"></output></div>
+ <div class="row"><b>Y</b> left / right <input type="range" id="ly" min="-400" max="400" value="0"><output id="oy"></output></div>
+ <div class="row"><b>Z</b> up / down <input type="range" id="lz" min="-100" max="450" value="200"><output id="oz"></output></div>
+ <div id="lmsg" style="padding:8px;border-radius:8px;margin:6px 0"></div>
+ <div class="cards"><div>Seen from the side<canvas id="side"></canvas></div><div>Seen from above<canvas id="top"></canvas></div></div>
+ <h2>2. Four words to know</h2>
+ <div class="cards">
+  <div class="card"><h3>Point</h3>One spot: X, Y, Z. "Go here."</div>
+  <div class="card"><h3>Waypoint</h3>A stop along the way. You can add as many as you like.</div>
+  <div class="card"><h3>Trajectory</h3>The route through your waypoints, in order, in straight lines.</div>
+  <div class="card"><h3>Safe area</h3>Where the arm may go: not too low, too close or too far.</div>
+ </div>
+ <h2>3. Try these challenges</h2>
+ <ol><li>Draw a triangle with three points.</li><li>Make the arm climb like stairs.</li><li>Write the first letter of your name.</li></ol>
+</section>
+<section id="tab-guide" class="page" hidden>
+ <h2>Make your first movement</h2>
+ <ol>
+  <li>Open the <b>Plan</b> tab.</li>
+  <li>Set the height, then tap the green area to add points. Or choose a ready-made shape.</li>
+  <li>Drag a point to move it. Use <b>Side</b> view to change its height.</li>
+  <li>Press <b>Preview</b> to see the ghost arm.</li>
+  <li>Tick the points you want and press <b>Run ticked points</b>.</li>
+  <li>Press <b>Copy points</b> to keep your work. Save it as <code>trajectory.csv</code>.</li>
+ </ol>
+ <h2>Run it on the real arm</h2>
+ <p>Ask an organiser. They open the planner on the event laptop using the RoArm toolkit, where your saved file can be loaded and sent.</p>
+ <h2>Stay safe</h2>
+ <ul><li>Keep hands and objects at least half a metre from the arm.</li><li>Someone should watch with a finger ready on <b>STOP</b>.</li><li>Cutting the power makes the arm drop. Use it only in an emergency.</li></ul>
+ <h2>If something goes wrong</h2>
+ <ul><li><b>A point is red:</b> drag it into the green area.</li><li><b>A path is refused:</b> add a higher point so the arm goes over or around.</li><li><b>Lost your way:</b> press <b>Undo</b> or <b>Clear</b>.</li></ul>
+</section>
+<script>
+const $=id=>document.getElementById(id), cv=$('c'), g=cv.getContext('2d');
+let pts=[], history=[], robot={x:310,y:0,z:235}, ghost=null, lim=null, badAt=0;
+let view='3d', yaw=-2.3, pitch=0.5, drag=null, anim=0;
+const L2=Math.hypot(236.82,30), T2=Math.atan2(30,236.82), L3=Math.hypot(280.15,1.73), T3=Math.atan2(1.73,280.15);
+
+function ik(x,y,z){const r=Math.hypot(x,y),d=Math.hypot(r,z);if(d<1e-6)return null;
+ const a=(L2*L2+d*d-L3*L3)/(2*L2*d),b=(L3*L3+d*d-L2*L2)/(2*d*L3);if(Math.abs(a)>1||Math.abs(b)>1)return null;
+ const psi=Math.acos(a)+T2;return{base:Math.atan2(y,x),s:Math.PI/2-Math.atan2(z,r)-psi,e:psi+Math.acos(b)-T3}}
+// quick on-screen hint only; the hub makes the real safety decision
+function okHere(p){if(!lim)return true;const r=Math.hypot(p.x,p.y),a=Math.atan2(p.y,p.x)*180/Math.PI,j=ik(p.x,p.y,p.z);
+ return p.z>=lim.floor&&p.z<=lim.z_max&&r>=lim.radius_min&&r<=lim.radius_max&&a>=lim.base_angle_deg[0]&&a<=lim.base_angle_deg[1]
+ &&!!j&&Math.abs(j.s)<=Math.PI/2&&j.e>=-.78&&j.e<=3.13&&!lim.keep_out.some(k=>['x','y','z'].every(n=>p[n]>=k[n][0]&&p[n]<=k[n][1]))}
+
+// ---- drawing ----
+const CENTRE={x:180,y:0,z:80};
+function size(){const d=devicePixelRatio||1,w=cv.clientWidth,h=cv.clientHeight;cv.width=w*d;cv.height=h*d;g.setTransform(d,0,0,d,0,0);draw()}
+const scale=()=>Math.min(cv.clientWidth,cv.clientHeight)/(view==='top'?1000:900);
+const angles=()=>view==='top'?[Math.PI,Math.PI/2]:view==='side'?[-Math.PI/2,0]:[yaw,pitch];
+function axes(){const[a,b]=angles(),ca=Math.cos(a),sa=Math.sin(a),cb=Math.cos(b),sb=Math.sin(b);
+ return{right:[-sa,ca,0],up:[-sb*ca,-sb*sa,cb]}}
+function proj(p){const{right:r,up:u}=axes(),k=scale(),v=[p.x-CENTRE.x,p.y-CENTRE.y,p.z-CENTRE.z];
+ return[cv.clientWidth/2+k*(v[0]*r[0]+v[1]*r[1]+v[2]*r[2]),cv.clientHeight/2-k*(v[0]*u[0]+v[1]*u[1]+v[2]*u[2])]}
+// screen position -> point on the flat plane at height z (3D and Top views)
+function unproj(mx,my,z){const{right:r,up:u}=axes(),k=scale();
+ const sx=(mx-cv.clientWidth/2)/k, sy=(cv.clientHeight/2-my)/k-(z-CENTRE.z)*u[2];
+ const det=r[0]*u[1]-r[1]*u[0];if(Math.abs(det)<.05)return null;
+ return{x:CENTRE.x+(sx*u[1]-r[1]*sy)/det,y:CENTRE.y+(r[0]*sy-sx*u[0])/det,z}}
+function line(list,color,w=1,dash=[]){g.beginPath();list.forEach((p,i)=>{const[x,y]=proj(p);i?g.lineTo(x,y):g.moveTo(x,y)});
+ g.strokeStyle=color;g.lineWidth=w;g.setLineDash(dash);g.stroke();g.setLineDash([])}
+function dot(p,color,rad,label){const[x,y]=proj(p);g.beginPath();g.arc(x,y,rad,0,7);g.fillStyle=color;g.fill();
+ if(label){g.fillStyle='#111';g.font='bold 13px system-ui';g.fillText(label,x+rad+2,y-rad)}}
+function arm(p,color,w){const j=ik(p.x,p.y,p.z);if(!j)return;const r=L2*Math.sin(j.s+T2),
+ elbow={x:r*Math.cos(j.base),y:r*Math.sin(j.base),z:L2*Math.cos(j.s+T2)},o={x:0,y:0,z:0};
+ line([{x:0,y:0,z:-110},o,elbow,p],color,w);[o,elbow,p].forEach(q=>dot(q,color,w*.8))}
+function draw(){
+ g.clearRect(0,0,cv.clientWidth,cv.clientHeight);
+ const tz=lim&&lim.table_z!=null?lim.table_z:-110;
+ for(let v=-500;v<=500;v+=100){line([{x:v,y:-500,z:tz},{x:v,y:500,z:tz}],'#ddd');line([{x:-500,y:v,z:tz},{x:500,y:v,z:tz}],'#ddd')}
+ const h=+$('h').value;
+ if(lim&&view!=='side'){g.fillStyle='rgba(46,125,50,.22)';
+  for(let x=-460;x<=460;x+=20)for(let y=-460;y<=460;y+=20)if(okHere({x,y,z:h})){const[a,b]=proj({x,y,z:h});g.fillRect(a-2,b-2,4,4)}}
+ line([{x:0,y:0,z:tz},{x:120,y:0,z:tz}],'#c62828',2);const[fx,fy]=proj({x:135,y:0,z:tz});g.fillStyle='#c62828';g.fillText('front',fx,fy);
+ arm(robot,'#ef6c00',7);
+ const path=$('loop').checked&&pts.length>1?[...pts.filter(p=>p.on),...pts.filter(p=>p.on).slice(0,1)]:pts.filter(p=>p.on);
+ line(path,'#1565c0',2);
+ pts.forEach((p,i)=>{line([p,{x:p.x,y:p.y,z:tz}],'#999',1,[3,4]);
+  dot(p,!okHere(p)||badAt===i+1?'#c62828':p.on?'#1565c0':'#aaa',7,String(i+1))});
+ if(ghost)arm(ghost,'rgba(21,101,192,.55)',5);
+}
+
+// ---- points ----
+function say(t,bad){$('msg').textContent=t;$('msg').className=bad?'bad':''}
+function keep(){history.push(JSON.stringify(pts));if(history.length>50)history.shift()}
+function changed(){badAt=0;table();draw()}
+function add(p){keep();pts.push({x:Math.round(p.x),y:Math.round(p.y),z:Math.round(p.z),on:true});changed();
+ if(!okHere(p))say('That point is outside the safe area (red). Drag it into the green area.',true);
+ else say('Point '+pts.length+' added.')}
+function table(){const t=$('list');t.innerHTML='';
+ pts.forEach((p,i)=>{const tr=t.insertRow();if(!okHere(p)||badAt===i+1)tr.className='bad';
+  const tick=document.createElement('input');tick.type='checkbox';tick.checked=p.on;tick.onchange=()=>{keep();p.on=tick.checked;changed()};
+  tr.insertCell().append(tick);tr.insertCell().textContent=i+1;
+  for(const k of'xyz'){const n=document.createElement('input');n.type='number';n.value=p[k];n.title=k;
+   n.onchange=()=>{keep();p[k]=+n.value;changed()};const c=tr.insertCell();c.append(k.toUpperCase()+' ',n)}
+  const c=tr.insertCell();
+  for(const[txt,fn]of[['↑',()=>{if(i)[pts[i-1],pts[i]]=[pts[i],pts[i-1]]}],['✕',()=>pts.splice(i,1)]]){
+   const b=document.createElement('button');b.textContent=txt;b.onclick=()=>{keep();fn();changed()};c.append(b)}})}
+function shape(kind){keep();const z=+$('h').value,cx=310,out=[];
+ if(kind==='square')for(const[x,y]of[[-50,-60],[50,-60],[50,60],[-50,60],[-50,-60]])out.push([cx+x,y,z]);
+ if(kind==='circle')for(let i=0;i<=24;i++){const a=i/24*2*Math.PI;out.push([cx+60*Math.cos(a),60*Math.sin(a),z])}
+ if(kind==='zigzag')for(let i=0;i<7;i++)out.push([i%2?350:270,-120+i*40,z]);
+ if(kind==='wave')for(let i=0;i<=16;i++)out.push([cx,-120+i*15,z+50*Math.sin(i/16*4*Math.PI)]);
+ pts=out.map(([x,y,z])=>({x:Math.round(x),y:Math.round(y),z:Math.round(z),on:true}));changed();say('Shape added at '+z+' mm. Press Preview.')}
+function chosen(){let l=pts.filter(p=>p.on).map(p=>[p.x,p.y,p.z]);if($('loop').checked&&l.length>1)l.push(l[0]);return l}
+
+// ---- simulated arm (same limits as the toolkit's defaults) ----
+const LIMITS={table_z:null,floor:0,z_max:450,radius_min:120,radius_max:450,base_angle_deg:[-120,120],keep_out:[]};
+let stopped=false, busy=false;
+const why=p=>p.z<lim.floor?'too low (table protection)':!okHere(p)?'outside the safe area':null;
+function samples(list){let from={...robot};const out=[];
+ for(let n=0;n<list.length;n++){const[x,y,z]=list[n],to={x,y,z};
+  const steps=Math.max(1,Math.ceil(Math.hypot(x-from.x,y-from.y,z-from.z)/3));
+  for(let k=1;k<=steps;k++){const q={x:from.x+(x-from.x)*k/steps,y:from.y+(y-from.y)*k/steps,z:from.z+(z-from.z)*k/steps};
+   const w=why(k===steps?to:q);if(w)return{err:'point '+(n+1)+': '+w};out.push(q)}from=to}
+ return{out}}
+async function travel(list,speed){const r=samples(list);if(r.err)return{ok:false,err:r.err};
+ busy=true;stopped=false;let last=performance.now(),i=0,done=0,from={...robot};
+ while(i<r.out.length&&!stopped){await new Promise(requestAnimationFrame);const now=performance.now();done+=speed*(now-last)/1000;last=now;
+  while(i<r.out.length){const q=r.out[i],d=Math.hypot(q.x-from.x,q.y-from.y,q.z-from.z);if(done<d)break;done-=d;from=q;robot=q;i++}draw()}
+ busy=false;return{ok:true,v:stopped?'stopped':'done'}}
+async function check(){const l=chosen();if(!l.length){say('Add or tick some points first.',true);return null}
+ const r=samples(l);if(!r.err)return l;
+ const m=/point (\d+)/.exec(r.err);if(m){const ticked=pts.map((p,i)=>p.on?i+1:0).filter(Boolean);badAt=ticked[(+m[1]-1)%ticked.length]||0}
+ table();draw();say('Not allowed: '+r.err,true);return null}
+async function preview(){const l=await check();if(!l)return;const run=++anim;let from=[robot.x,robot.y,robot.z];
+ say('Preview: the blue arm shows the move. The real robot is not moving.');
+ for(const to of l){const n=Math.max(1,Math.ceil(Math.hypot(...to.map((v,i)=>v-from[i]))/8));
+  for(let k=1;k<=n;k++){if(run!==anim)return;const q=from.map((v,i)=>v+(to[i]-v)*k/n);ghost={x:q[0],y:q[1],z:q[2]};draw();await new Promise(r=>setTimeout(r,25))}from=to}
+ ghost=null;draw();say('Preview finished. Press Send to move the real robot.')}
+async function move(list,label,speed=60){if(busy)return say('The arm is already moving.',true);say(label+'...');
+ const r=await travel(list,speed);say(r.ok?label+': '+r.v:'Refused: '+r.err,!r.ok)}
+async function send(){anim++;ghost=null;if(busy)return say('The arm is already moving.',true);const l=await check();if(l)move(l,'Moving',+$('speed').value)}
+
+// ---- mouse and touch ----
+const at=e=>{const b=cv.getBoundingClientRect();return[e.clientX-b.left,e.clientY-b.top]};
+cv.onpointerdown=e=>{const[x,y]=at(e);const i=pts.findIndex(p=>{const[a,b]=proj(p);return Math.hypot(a-x,b-y)<14});
+ cv.setPointerCapture(e.pointerId);if(i>=0)keep();drag={i,x,y,sx:x,sy:y,moved:false}};
+cv.onpointermove=e=>{if(!drag)return;const[x,y]=at(e);if(Math.hypot(x-drag.sx,y-drag.sy)>5)drag.moved=true;
+ if(drag.moved){if(drag.i>=0){const p=pts[drag.i];
+   if(view==='side'){p.x=Math.round(p.x+(x-drag.x)/scale());p.z=Math.round(p.z-(y-drag.y)/scale())}
+   else{const q=unproj(x,y,p.z);if(q){p.x=Math.round(q.x);p.y=Math.round(q.y)}}changed()}
+  else if(view==='3d'){yaw-=(x-drag.x)*.008;pitch=Math.min(1.5,Math.max(.15,pitch+(y-drag.y)*.008));draw()}}
+ drag.x=x;drag.y=y};
+cv.onpointerup=()=>{if(drag&&!drag.moved&&drag.i<0){
+  if(view==='side')say('Add points in 3D or Top view. Use Side view to drag heights.');
+  else{const q=unproj(drag.sx,drag.sy,+$('h').value);if(q)add(q)}}drag=null};
+cv.onpointercancel=()=>drag=null;
+document.querySelectorAll('[data-view]').forEach(b=>b.onclick=()=>{view=b.dataset.view;document.querySelectorAll('[data-view]').forEach(o=>o.classList.toggle('on',o===b));draw()});
+document.querySelectorAll('[data-shape]').forEach(b=>b.onclick=()=>shape(b.dataset.shape));
+$('h').oninput=()=>{$('hv').textContent=$('h').value+' mm';draw()};$('loop').onchange=draw;
+$('preview').onclick=preview;$('send').onclick=send;
+$('stop').onclick=()=>{anim++;ghost=null;stopped=true;draw();say('Stopped. The arm is holding still.')};
+$('all').onclick=()=>{keep();const v=!pts.every(p=>p.on);pts.forEach(p=>p.on=v);changed()};
+$('undo').onclick=()=>{if(history.length){pts=JSON.parse(history.pop());changed()}};
+$('clear').onclick=()=>{keep();pts=[];ghost=null;anim++;changed()};
+$('here').onclick=()=>add(robot);
+$('home').onclick=()=>move([[310,0,235]],'Going home');
+$('open').onclick=()=>say('Gripper opened (simulated).');$('close').onclick=()=>say('Gripper closed (simulated).');
+$('save').onclick=async()=>{const t=$('csv');t.value='x,y,z\n'+pts.map(p=>p.x+','+p.y+','+p.z).join('\n')+'\n';t.hidden=false;t.select();
+ try{await navigator.clipboard.writeText(t.value);say('Points copied.')}catch(e){say('Select the box below and copy it.')}};
+$('load').onclick=()=>$('file').click();
+$('file').onchange=async e=>{const f=e.target.files[0];if(!f)return;keep();
+ pts=(await f.text()).split('\n').map(l=>l.split(',').slice(0,3)).filter(a=>a.length===3&&a.every(v=>v.trim()&&isFinite(v))).map(([x,y,z])=>({x:+x,y:+y,z:+z,on:true}));e.target.value='';changed()};
+addEventListener('resize',size);
+lim=LIMITS;
+function learnDraw(){const p={x:+$('lx').value,y:+$('ly').value,z:+$('lz').value};
+ for(const k of'xyz')$('o'+k).textContent=p[k]+' mm';
+ const ok=okHere(p),j=ik(p.x,p.y,p.z);$('lmsg').textContent=ok?'The arm can reach this spot.':p.z<lim.floor?'Too low: the table protection stops the arm.':'Outside the safe area.';
+ $('lmsg').style.background=ok?'#e8f5e9':'#fdecea';
+ for(const id of['side','top']){const c=$(id),w=c.clientWidth,h=c.clientHeight;if(!w)return;c.width=w;c.height=h;const x=c.getContext('2d'),k=Math.min(w,h)/(id==='side'?640:960);
+  const P=(a,b)=>id==='side'?[w*.2+a*k,h*.72-b*k]:[w/2-b*k,h/2-a*k];
+  const path=(pts,col,wd)=>{x.beginPath();pts.forEach((q,i)=>x[i?'lineTo':'moveTo'](...P(...q)));x.strokeStyle=col;x.lineWidth=wd;x.stroke()};
+  const r=Math.hypot(p.x,p.y);
+  if(id==='side'){path([[-100,lim.floor],[500,lim.floor]],'#c62828',2);if(j){const e=[L2*Math.sin(j.s+T2),L2*Math.cos(j.s+T2)];path([[0,-110],[0,0],e,[r,p.z]],'#ef6c00',7)}}
+  else{path([[0,0],[p.x,p.y]],'#ef6c00',7);for(const rad of[lim.radius_min,lim.radius_max]){const q=[];for(let a=-120;a<=120;a+=5)q.push([rad*Math.cos(a*Math.PI/180),rad*Math.sin(a*Math.PI/180)]);path(q,'#2e7d32',1.5)}}
+  x.beginPath();x.arc(...P(...(id==='side'?[r,p.z]:[p.x,p.y])),8,0,7);x.fillStyle=ok?'#1565c0':'#c62828';x.fill()}}
+function show(){const t=['planner','learn','guide'].includes(location.hash.slice(1))?location.hash.slice(1):'about';
+ for(const n of['about','planner','learn','guide'])$('tab-'+n).hidden=n!==t;
+ document.querySelectorAll('[data-tab]').forEach(b=>b.classList.toggle('on',b.dataset.tab===t));
+ if(t==='planner')size();if(t==='learn')learnDraw()}
+document.querySelectorAll('[data-tab]').forEach(b=>b.onclick=()=>{location.hash=b.dataset.tab;show()});
+for(const i of['lx','ly','lz'])$(i).oninput=learnDraw;
+document.querySelectorAll('[data-go]').forEach(b=>b.onclick=()=>{location.hash=b.dataset.go;show()});
+addEventListener('hashchange',show);addEventListener('resize',learnDraw);
+function start(d){if(d&&d.pts)pts=d.pts;table();show()}
+window.claude?.hot?.snapshot(()=>({pts}));
+window.claude?.hot?.ready?window.claude.hot.ready(start):start(window.claude?.hot?.data);
+</script></body></html>

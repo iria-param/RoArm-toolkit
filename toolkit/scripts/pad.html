@@ -1,0 +1,176 @@
+<!doctype html><html lang="en-IN"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1"><title>RoArm 3D planner</title>
+<style>
+*{box-sizing:border-box}body{font-family:system-ui,sans-serif;margin:0;background:#fff;color:#111}
+main{display:flex;flex-wrap:wrap;gap:12px;padding:12px}
+#left{flex:2 1 440px;min-width:300px}#right{flex:1 1 300px;min-width:280px}
+canvas{width:100%;height:62vh;min-height:360px;border:1px solid #bbb;border-radius:8px;background:#fafafa;touch-action:none;cursor:crosshair}
+button,select,input{font:inherit;padding:9px 11px;border:1px solid #999;border-radius:8px;background:#f1f1f1;color:#111}
+button{cursor:pointer}button.on{background:#1565c0;color:#fff}
+#stop{background:#c62828;color:#fff;font-weight:bold;width:100%;padding:14px}
+#send{background:#2e7d32;color:#fff;font-weight:bold;width:100%;padding:14px}
+#msg{padding:10px;border-radius:8px;background:#eef3fb;margin:8px 0}#msg.bad{background:#fdecea;color:#8a1c13}
+.row{display:flex;gap:6px;flex-wrap:wrap;align-items:center;margin:6px 0}
+table{width:100%;border-collapse:collapse}td{border-bottom:1px solid #ddd;padding:3px}
+td input[type=number]{width:4.6em;padding:4px}td button{padding:3px 7px}tr.sel{background:#fff3c4}tr.bad{background:#fdecea}
+h3{margin:10px 0 4px;font-size:1rem}
+</style></head><body>
+<main>
+<div id="left">
+ <div class="row">
+  <button data-view="3d" class="on">3D</button><button data-view="top">Top</button><button data-view="side">Side</button>
+  <span>Height of new points</span><input id="h" type="range" min="0" max="400" step="5" value="150" style="padding:0"><b id="hv">150 mm</b>
+ </div>
+ <canvas id="c"></canvas>
+ <div class="row"><small>Tap to add a point. Drag a point to move it. Drag empty space to turn the view. Green area = where you can place points at this height. Orange = arm.</small></div>
+</div>
+<div id="right">
+ <button id="stop">STOP</button>
+ <div class="row">Event code <input id="code" size="8"><b id="conn">not connected</b></div>
+ <div id="msg">1. Add points &nbsp; 2. Preview &nbsp; 3. Send</div>
+ <h3>Ready-made moves</h3>
+ <div class="row"><button data-shape="square">Square</button><button data-shape="circle">Circle</button><button data-shape="zigzag">Zigzag</button><button data-shape="wave">Wave up-down</button></div>
+ <h3>Your points (tick the ones to send)</h3>
+ <div style="max-height:34vh;overflow:auto"><table id="list"></table></div>
+ <div class="row"><button id="all">Tick all / none</button><button id="undo">Undo</button><button id="clear">Clear</button></div>
+ <div class="row">Speed <select id="speed"><option value="30">Slow</option><option value="60" selected>Normal</option><option value="100">Fast</option></select>
+  <label><input type="checkbox" id="loop"> Return to first point</label></div>
+ <div class="row"><button id="preview">Preview on screen</button></div>
+ <button id="send">SEND TICKED POINTS TO ROBOT</button>
+ <h3>Robot</h3>
+ <div class="row"><button id="here">Add robot's position</button><button id="home">Home</button><button id="open">Open grip</button><button id="close">Close grip</button></div>
+ <div class="row"><button id="save">Save file</button><button id="load">Load file</button><input type="file" id="file" accept=".csv" hidden></div>
+</div>
+</main>
+<script>
+const $=id=>document.getElementById(id), cv=$('c'), g=cv.getContext('2d');
+let pts=[], history=[], robot={x:310,y:0,z:235}, ghost=null, lim=null, badAt=0;
+let view='3d', yaw=-2.3, pitch=0.5, drag=null, anim=0;
+const L2=Math.hypot(236.82,30), T2=Math.atan2(30,236.82), L3=Math.hypot(280.15,1.73), T3=Math.atan2(1.73,280.15);
+
+function ik(x,y,z){const r=Math.hypot(x,y),d=Math.hypot(r,z);if(d<1e-6)return null;
+ const a=(L2*L2+d*d-L3*L3)/(2*L2*d),b=(L3*L3+d*d-L2*L2)/(2*d*L3);if(Math.abs(a)>1||Math.abs(b)>1)return null;
+ const psi=Math.acos(a)+T2;return{base:Math.atan2(y,x),s:Math.PI/2-Math.atan2(z,r)-psi,e:psi+Math.acos(b)-T3}}
+// quick on-screen hint only; the hub makes the real safety decision
+function okHere(p){if(!lim)return true;const r=Math.hypot(p.x,p.y),a=Math.atan2(p.y,p.x)*180/Math.PI,j=ik(p.x,p.y,p.z);
+ return p.z>=lim.floor&&p.z<=lim.z_max&&r>=lim.radius_min&&r<=lim.radius_max&&a>=lim.base_angle_deg[0]&&a<=lim.base_angle_deg[1]
+ &&!!j&&Math.abs(j.s)<=Math.PI/2&&j.e>=-.78&&j.e<=3.13&&!lim.keep_out.some(k=>['x','y','z'].every(n=>p[n]>=k[n][0]&&p[n]<=k[n][1]))}
+
+// ---- drawing ----
+const CENTRE={x:180,y:0,z:80};
+function size(){const d=devicePixelRatio||1,w=cv.clientWidth,h=cv.clientHeight;cv.width=w*d;cv.height=h*d;g.setTransform(d,0,0,d,0,0);draw()}
+const scale=()=>Math.min(cv.clientWidth,cv.clientHeight)/(view==='top'?1000:900);
+const angles=()=>view==='top'?[Math.PI,Math.PI/2]:view==='side'?[-Math.PI/2,0]:[yaw,pitch];
+function axes(){const[a,b]=angles(),ca=Math.cos(a),sa=Math.sin(a),cb=Math.cos(b),sb=Math.sin(b);
+ return{right:[-sa,ca,0],up:[-sb*ca,-sb*sa,cb]}}
+function proj(p){const{right:r,up:u}=axes(),k=scale(),v=[p.x-CENTRE.x,p.y-CENTRE.y,p.z-CENTRE.z];
+ return[cv.clientWidth/2+k*(v[0]*r[0]+v[1]*r[1]+v[2]*r[2]),cv.clientHeight/2-k*(v[0]*u[0]+v[1]*u[1]+v[2]*u[2])]}
+// screen position -> point on the flat plane at height z (3D and Top views)
+function unproj(mx,my,z){const{right:r,up:u}=axes(),k=scale();
+ const sx=(mx-cv.clientWidth/2)/k, sy=(cv.clientHeight/2-my)/k-(z-CENTRE.z)*u[2];
+ const det=r[0]*u[1]-r[1]*u[0];if(Math.abs(det)<.05)return null;
+ return{x:CENTRE.x+(sx*u[1]-r[1]*sy)/det,y:CENTRE.y+(r[0]*sy-sx*u[0])/det,z}}
+function line(list,color,w=1,dash=[]){g.beginPath();list.forEach((p,i)=>{const[x,y]=proj(p);i?g.lineTo(x,y):g.moveTo(x,y)});
+ g.strokeStyle=color;g.lineWidth=w;g.setLineDash(dash);g.stroke();g.setLineDash([])}
+function dot(p,color,rad,label){const[x,y]=proj(p);g.beginPath();g.arc(x,y,rad,0,7);g.fillStyle=color;g.fill();
+ if(label){g.fillStyle='#111';g.font='bold 13px system-ui';g.fillText(label,x+rad+2,y-rad)}}
+function arm(p,color,w){const j=ik(p.x,p.y,p.z);if(!j)return;const r=L2*Math.sin(j.s+T2),
+ elbow={x:r*Math.cos(j.base),y:r*Math.sin(j.base),z:L2*Math.cos(j.s+T2)},o={x:0,y:0,z:0};
+ line([{x:0,y:0,z:-110},o,elbow,p],color,w);[o,elbow,p].forEach(q=>dot(q,color,w*.8))}
+function draw(){
+ g.clearRect(0,0,cv.clientWidth,cv.clientHeight);
+ const tz=lim&&lim.table_z!=null?lim.table_z:-110;
+ for(let v=-500;v<=500;v+=100){line([{x:v,y:-500,z:tz},{x:v,y:500,z:tz}],'#ddd');line([{x:-500,y:v,z:tz},{x:500,y:v,z:tz}],'#ddd')}
+ const h=+$('h').value;
+ if(lim&&view!=='side'){g.fillStyle='rgba(46,125,50,.22)';
+  for(let x=-460;x<=460;x+=20)for(let y=-460;y<=460;y+=20)if(okHere({x,y,z:h})){const[a,b]=proj({x,y,z:h});g.fillRect(a-2,b-2,4,4)}}
+ line([{x:0,y:0,z:tz},{x:120,y:0,z:tz}],'#c62828',2);const[fx,fy]=proj({x:135,y:0,z:tz});g.fillStyle='#c62828';g.fillText('front',fx,fy);
+ arm(robot,'#ef6c00',7);
+ const path=$('loop').checked&&pts.length>1?[...pts.filter(p=>p.on),...pts.filter(p=>p.on).slice(0,1)]:pts.filter(p=>p.on);
+ line(path,'#1565c0',2);
+ pts.forEach((p,i)=>{line([p,{x:p.x,y:p.y,z:tz}],'#999',1,[3,4]);
+  dot(p,!okHere(p)||badAt===i+1?'#c62828':p.on?'#1565c0':'#aaa',7,String(i+1))});
+ if(ghost)arm(ghost,'rgba(21,101,192,.55)',5);
+}
+
+// ---- points ----
+function say(t,bad){$('msg').textContent=t;$('msg').className=bad?'bad':''}
+function keep(){history.push(JSON.stringify(pts));if(history.length>50)history.shift()}
+function changed(){badAt=0;table();draw()}
+function add(p){keep();pts.push({x:Math.round(p.x),y:Math.round(p.y),z:Math.round(p.z),on:true});changed();
+ if(!okHere(p))say('That point is outside the safe area (red). Drag it into the green area.',true);
+ else say('Point '+pts.length+' added.')}
+function table(){const t=$('list');t.innerHTML='';
+ pts.forEach((p,i)=>{const tr=t.insertRow();if(!okHere(p)||badAt===i+1)tr.className='bad';
+  const tick=document.createElement('input');tick.type='checkbox';tick.checked=p.on;tick.onchange=()=>{keep();p.on=tick.checked;changed()};
+  tr.insertCell().append(tick);tr.insertCell().textContent=i+1;
+  for(const k of'xyz'){const n=document.createElement('input');n.type='number';n.value=p[k];n.title=k;
+   n.onchange=()=>{keep();p[k]=+n.value;changed()};const c=tr.insertCell();c.append(k.toUpperCase()+' ',n)}
+  const c=tr.insertCell();
+  for(const[txt,fn]of[['↑',()=>{if(i)[pts[i-1],pts[i]]=[pts[i],pts[i-1]]}],['✕',()=>pts.splice(i,1)]]){
+   const b=document.createElement('button');b.textContent=txt;b.onclick=()=>{keep();fn();changed()};c.append(b)}})}
+function shape(kind){keep();const z=+$('h').value,cx=310,out=[];
+ if(kind==='square')for(const[x,y]of[[-50,-60],[50,-60],[50,60],[-50,60],[-50,-60]])out.push([cx+x,y,z]);
+ if(kind==='circle')for(let i=0;i<=24;i++){const a=i/24*2*Math.PI;out.push([cx+60*Math.cos(a),60*Math.sin(a),z])}
+ if(kind==='zigzag')for(let i=0;i<7;i++)out.push([i%2?350:270,-120+i*40,z]);
+ if(kind==='wave')for(let i=0;i<=16;i++)out.push([cx,-120+i*15,z+50*Math.sin(i/16*4*Math.PI)]);
+ pts=out.map(([x,y,z])=>({x:Math.round(x),y:Math.round(y),z:Math.round(z),on:true}));changed();say('Shape added at '+z+' mm. Press Preview.')}
+function chosen(){let l=pts.filter(p=>p.on).map(p=>[p.x,p.y,p.z]);if($('loop').checked&&l.length>1)l.push(l[0]);return l}
+
+// ---- hub ----
+async function api(name,args={}){
+ try{const r=await fetch('/api/'+name,{method:'POST',headers:{'X-Event-Code':$('code').value},body:JSON.stringify(args)});
+  const j=await r.json();return r.ok?{ok:true,v:j.result}:{ok:false,err:j.error}}
+ catch(e){return{ok:false,err:'Cannot reach the hub. Is hub.py running?'}}}
+async function refresh(){if(!$('code').value)return;const r=await api('position');
+ if(!r.ok){$('conn').textContent='not connected';return say(r.err,true)}
+ robot=r.v;if(!lim){const l=await api('limits');if(l.ok){lim=l.v;$('h').min=Math.ceil(lim.floor/5)*5;$('hv').textContent=$('h').value+' mm';table()}}
+ $('conn').textContent='connected';draw()}
+async function check(){const l=chosen();if(!l.length){say('Add or tick some points first.',true);return null}
+ const r=await api('check',{points:l});if(r.ok)return l;
+ const m=/point (\d+)/.exec(r.err);if(m){const ticked=pts.map((p,i)=>p.on?i+1:0).filter(Boolean);badAt=ticked[(+m[1]-1)%ticked.length]||0}
+ table();draw();say('Not allowed: '+r.err,true);return null}
+async function preview(){const l=await check();if(!l)return;const run=++anim;let from=[robot.x,robot.y,robot.z];
+ say('Preview: the blue arm shows the move. The real robot is not moving.');
+ for(const to of l){const n=Math.max(1,Math.ceil(Math.hypot(...to.map((v,i)=>v-from[i]))/8));
+  for(let k=1;k<=n;k++){if(run!==anim)return;const q=from.map((v,i)=>v+(to[i]-v)*k/n);ghost={x:q[0],y:q[1],z:q[2]};draw();await new Promise(r=>setTimeout(r,25))}from=to}
+ ghost=null;draw();say('Preview finished. Press Send to move the real robot.')}
+async function move(name,args,label){say(label+'...');const poll=setInterval(refresh,400);
+ const r=await api(name,args);clearInterval(poll);await refresh();say(r.ok?label+': '+r.v:'Refused: '+r.err,!r.ok)}
+async function send(){anim++;ghost=null;const l=await check();if(!l)return;
+ if(!confirm('The robot will move through '+l.length+' points. Is everyone clear of it?'))return;
+ move('path',{points:l,speed:+$('speed').value},'Moving')}
+
+// ---- mouse and touch ----
+const at=e=>{const b=cv.getBoundingClientRect();return[e.clientX-b.left,e.clientY-b.top]};
+cv.onpointerdown=e=>{const[x,y]=at(e);const i=pts.findIndex(p=>{const[a,b]=proj(p);return Math.hypot(a-x,b-y)<14});
+ cv.setPointerCapture(e.pointerId);if(i>=0)keep();drag={i,x,y,sx:x,sy:y,moved:false}};
+cv.onpointermove=e=>{if(!drag)return;const[x,y]=at(e);if(Math.hypot(x-drag.sx,y-drag.sy)>5)drag.moved=true;
+ if(drag.moved){if(drag.i>=0){const p=pts[drag.i];
+   if(view==='side'){p.x=Math.round(p.x+(x-drag.x)/scale());p.z=Math.round(p.z-(y-drag.y)/scale())}
+   else{const q=unproj(x,y,p.z);if(q){p.x=Math.round(q.x);p.y=Math.round(q.y)}}changed()}
+  else if(view==='3d'){yaw-=(x-drag.x)*.008;pitch=Math.min(1.5,Math.max(.15,pitch+(y-drag.y)*.008));draw()}}
+ drag.x=x;drag.y=y};
+cv.onpointerup=()=>{if(drag&&!drag.moved&&drag.i<0){
+  if(view==='side')say('Add points in 3D or Top view. Use Side view to drag heights.');
+  else{const q=unproj(drag.sx,drag.sy,+$('h').value);if(q)add(q)}}drag=null};
+cv.onpointercancel=()=>drag=null;
+document.querySelectorAll('[data-view]').forEach(b=>b.onclick=()=>{view=b.dataset.view;document.querySelectorAll('[data-view]').forEach(o=>o.classList.toggle('on',o===b));draw()});
+document.querySelectorAll('[data-shape]').forEach(b=>b.onclick=()=>shape(b.dataset.shape));
+$('h').oninput=()=>{$('hv').textContent=$('h').value+' mm';draw()};$('loop').onchange=draw;$('code').onchange=refresh;
+$('preview').onclick=preview;$('send').onclick=send;
+$('stop').onclick=async()=>{anim++;ghost=null;draw();const r=await api('stop');say(r.ok?'Stopped. The arm is holding still.':r.err,!r.ok)};
+$('all').onclick=()=>{keep();const v=!pts.every(p=>p.on);pts.forEach(p=>p.on=v);changed()};
+$('undo').onclick=()=>{if(history.length){pts=JSON.parse(history.pop());changed()}};
+$('clear').onclick=()=>{keep();pts=[];ghost=null;anim++;changed()};
+$('here').onclick=async()=>{await refresh();add(robot)};
+$('home').onclick=()=>move('home',{},'Going home');
+$('open').onclick=()=>move('gripper',{amount:1},'Opening');$('close').onclick=()=>move('gripper',{amount:0},'Closing');
+$('save').onclick=()=>{const a=document.createElement('a');a.href=URL.createObjectURL(new Blob(['x,y,z\n'+pts.map(p=>p.x+','+p.y+','+p.z).join('\n')+'\n']));a.download='trajectory.csv';a.click()};
+$('load').onclick=()=>$('file').click();
+$('file').onchange=async e=>{const f=e.target.files[0];if(!f)return;keep();
+ pts=(await f.text()).split('\n').map(l=>l.split(',').slice(0,3)).filter(a=>a.length===3&&a.every(v=>v.trim()&&isFinite(v))).map(([x,y,z])=>({x:+x,y:+y,z:+z,on:true}));e.target.value='';changed()};
+addEventListener('resize',size);
+if(location.hash){$('code').value=decodeURIComponent(location.hash.slice(1))}
+size();refresh();
+</script></body></html>

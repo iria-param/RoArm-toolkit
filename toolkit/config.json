@@ -1,0 +1,13 @@
+{
+  "table_z": null,
+  "clearance_mm": 30,
+  "tool_drop_mm": 0,
+  "uncalibrated_floor_z": 0,
+  "z_max": 450,
+  "radius_min": 120,
+  "radius_max": 450,
+  "base_angle_deg": [-120, 120],
+  "keep_out": [],
+  "default_speed": 60,
+  "max_speed": 120
+}
